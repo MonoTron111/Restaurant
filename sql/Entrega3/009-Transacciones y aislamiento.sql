@@ -6,34 +6,58 @@
 -- ============================================================
 -- PARTE 1. Propiedades ACID y control de transaccion (una sola sesion)
 -- ============================================================
+-- Los escenarios 1.1 y 1.3 terminan en COMMIT (los cambios quedan guardados);
+-- el 1.2 muestra un ROLLBACK a proposito. La limpieza al final de la parte deja
+-- los datos semilla como estaban.
 
--- 1.1 Atomicidad: un pedido y sus lineas se guardan juntos o no se guarda nada.
+-- 1.1 Atomicidad con COMMIT: un pedido y sus lineas se guardan juntos.
 BEGIN;
-    INSERT INTO pedido (id_cliente, id_mesa, id_empleado_registra, cant_personas)
-    VALUES (1, 2, 1, 2);
+    INSERT INTO pedido (id_pedido, id_cliente, id_mesa, id_empleado_registra, cant_personas)
+    VALUES (100, 1, 2, 1, 2);
 
     INSERT INTO item_pedido (id_pedido, numero_linea, id_producto, cantidad, precio_unitario)
-    VALUES (currval(pg_get_serial_sequence('pedido', 'id_pedido')), 1, 2, 1, 28000);
+    VALUES (100, 1, 2, 1, 28000),
+           (100, 2, 1, 2, 7000);
+COMMIT;  -- se confirman el pedido y sus dos lineas
 
-    SELECT id_pedido, subtotal FROM v_pedido_resumen ORDER BY id_pedido DESC LIMIT 1;
-ROLLBACK;  -- con COMMIT se confirmarian ambos INSERT; con ROLLBACK ninguno
+SELECT id_pedido, subtotal FROM v_pedido_resumen WHERE id_pedido = 100;
 
--- 1.2 SAVEPOINT: deshacer solo una parte de la transaccion.
+-- 1.2 ROLLBACK: lo hecho dentro de la transaccion se descarta.
 BEGIN;
-    UPDATE producto SET precio = precio * 1.05 WHERE id_categoria = 1;   -- bebidas +5%
+    UPDATE producto SET precio = precio * 10 WHERE id_categoria = 3;  -- error de digitacion
+    SELECT id_producto, nombre, precio FROM producto WHERE id_categoria = 3;
+ROLLBACK;  -- los precios de los postres vuelven a su valor anterior
 
-    SAVEPOINT antes_postres;
-    UPDATE producto SET precio = precio * 10 WHERE id_categoria = 3;     -- error de digitacion
-    ROLLBACK TO SAVEPOINT antes_postres;                                 -- se deshace solo esto
+SELECT id_producto, nombre, precio FROM producto WHERE id_categoria = 3;
 
-    SELECT id_categoria, nombre, precio FROM producto ORDER BY id_producto;
-ROLLBACK;
-
--- 1.3 Consistencia: una restriccion violada aborta la transaccion completa.
+-- 1.3 SAVEPOINT con COMMIT: deshacer solo una parte y confirmar el resto.
 BEGIN;
-    UPDATE producto SET precio = 9000 WHERE id_producto = 1;
-    UPDATE producto SET precio = -1 WHERE id_producto = 2;   -- viola ck_producto_precio
-ROLLBACK;  -- la transaccion queda abortada; el precio de id_producto = 1 no cambia
+    INSERT INTO pedido (id_pedido, id_cliente, id_mesa, id_empleado_registra, cant_personas)
+    VALUES (101, 2, 3, 1, 1);
+    INSERT INTO item_pedido (id_pedido, numero_linea, id_producto, cantidad, precio_unitario)
+    VALUES (101, 1, 2, 1, 28000);
+
+    SAVEPOINT antes_linea_2;
+    INSERT INTO item_pedido (id_pedido, numero_linea, id_producto, cantidad, precio_unitario)
+    VALUES (101, 2, 3, 5, 9000);           -- cantidad equivocada
+    ROLLBACK TO SAVEPOINT antes_linea_2;   -- se deshace solo la linea 2
+
+    INSERT INTO item_pedido (id_pedido, numero_linea, id_producto, cantidad, precio_unitario)
+    VALUES (101, 2, 3, 1, 9000);           -- linea 2 corregida
+COMMIT;  -- se guarda el pedido 101 con sus lineas 1 y 2 (la equivocada no existe)
+
+SELECT numero_linea, id_producto, cantidad FROM item_pedido WHERE id_pedido = 101 ORDER BY 1;
+
+-- 1.4 Consistencia: una restriccion violada aborta la transaccion completa.
+-- (Se deja comentado porque produce un error; ejecutar las lineas una a una.)
+-- BEGIN;
+--     UPDATE producto SET precio = 9000 WHERE id_producto = 1;
+--     UPDATE producto SET precio = -1 WHERE id_producto = 2;   -- viola ck_producto_precio
+-- ROLLBACK;  -- la transaccion queda abortada; el precio de id_producto = 1 no cambia
+
+-- Limpieza de la parte 1 (borra los pedidos 100 y 101 y su auditoria).
+DELETE FROM pedido_auditoria WHERE id_pedido IN (100, 101);
+DELETE FROM pedido WHERE id_pedido IN (100, 101);
 
 -- ============================================================
 -- PARTE 2. Niveles de aislamiento
@@ -113,11 +137,19 @@ SHOW transaction_isolation;
 -- ============================================================
 -- PARTE 4. Aislamiento aplicado a un procedimiento del proyecto
 -- ============================================================
--- Registrar un pedido con el nivel adecuado y reintentar ante error 40001:
+-- Registrar un pedido con REPEATABLE READ y confirmarlo. Si la base responde con el
+-- error 40001 (could not serialize access), la aplicacion repite la transaccion.
 BEGIN ISOLATION LEVEL REPEATABLE READ;
     CALL sp_registrar_pedido(
         1, 2, 1, 2,
         '[{"id_producto": 2, "cantidad": 1}, {"id_producto": 1, "cantidad": 2}]'::JSONB,
         NULL
     );
-ROLLBACK;  -- cambiar por COMMIT para confirmar el pedido
+COMMIT;
+
+SELECT id_pedido, estado, subtotal FROM v_pedido_resumen ORDER BY id_pedido DESC LIMIT 1;
+
+-- Limpieza: borra los pedidos creados por este script (los datos semilla llegan
+-- hasta el pedido 7).
+DELETE FROM pedido_auditoria WHERE id_pedido > 7;
+DELETE FROM pedido WHERE id_pedido > 7;

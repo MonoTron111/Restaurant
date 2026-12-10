@@ -1,8 +1,154 @@
--- 007 Verificacion de dependencias funcionales (X -> Y)
--- Una dependencia X -> Y se cumple en los datos si cada valor de X
--- tiene un unico valor de Y. Cada consulta devuelve las violaciones:
--- 0 filas = la dependencia se cumple con los datos actuales.
+-- 007 Dependencias funcionales (DF), claves y formas normales de cada tabla
 -- Solo consultas (SELECT); no modifica datos.
+--
+-- Notacion: X -> Y significa que cada valor de X determina un unico valor de Y.
+-- PK = clave primaria, CK = clave candidata, "no primo" = atributo que no forma
+-- parte de ninguna clave candidata.
+--
+-- Criterios usados para justificar cada tabla:
+--   1FN   Todos los atributos son atomicos (un solo valor por celda, sin listas).
+--   2FN   1FN y ningun atributo no primo depende de una parte de una clave compuesta.
+--   3FN   2FN y ningun atributo no primo depende de otro atributo no primo
+--         (no hay dependencias transitivas).
+--   BCNF  Para toda DF no trivial X -> Y, X es superclave. Es mas estricta que 3FN:
+--         tambien exige que los atributos primos dependan solo de superclaves.
+--
+-- ============================================================
+-- PARTE 1. DF, claves y formas normales por tabla
+-- ============================================================
+--
+-- cargo
+--   PK: id_cargo.  CK: nombre (UNIQUE).
+--   DF: id_cargo -> nombre;  nombre -> id_cargo.
+--   3FN: no hay atributos no primos (id_cargo y nombre son ambos claves), por lo que
+--        no puede haber dependencias parciales ni transitivas.
+--   BCNF: SI. Los dos determinantes (id_cargo y nombre) son claves candidatas.
+--
+-- empleado
+--   PK: id_empleado.
+--   DF: id_empleado -> nombre, fch_ingreso, salario, id_cargo.
+--   3FN: la clave es simple (sin dependencias parciales). El salario no depende del
+--        cargo (id_cargo -/-> salario: dos meseros ganan distinto, ver consulta B1),
+--        y nombre/fch_ingreso no dependen de ningun otro atributo no primo.
+--   BCNF: SI. El unico determinante es id_empleado, que es la clave.
+--
+-- empleado_telefono
+--   PK: (id_empleado, telefono).
+--   DF: solo las triviales; todos sus atributos forman la clave.
+--   3FN: no hay atributos no primos. Resuelve el atributo multivaluado "telefono"
+--        de empleado, que violaria 1FN si estuviera en la misma tabla.
+--   BCNF: SI (no hay DF no triviales).
+--
+-- mesero
+--   PK: id_empleado (tambien FK a empleado).
+--   DF: id_empleado -> porcentaje_propinas.
+--   3FN: un unico atributo no primo que depende directamente de la clave.
+--   BCNF: SI. El determinante es la clave.
+--
+-- cocinero
+--   PK: id_empleado (FK a empleado).
+--   DF: id_empleado -> especialidad.
+--   3FN: un unico atributo no primo que depende directamente de la clave.
+--   BCNF: SI.
+--
+-- administrador
+--   PK: id_empleado (FK a empleado).
+--   DF: id_empleado -> nivel_permiso.
+--   3FN: un unico atributo no primo que depende directamente de la clave.
+--   BCNF: SI.
+--
+-- cliente
+--   PK: id_cliente.  CK: email (UNIQUE; puede ser NULL).
+--   DF: id_cliente -> nombre, telefono, email, direccion;  email -> id_cliente
+--       (para los emails no nulos).
+--   3FN: nombre, telefono y direccion dependen de la clave. telefono y direccion no
+--        determinan a ningun otro atributo (dos clientes pueden compartirlos).
+--   BCNF: SI. Los determinantes id_cliente y email son claves candidatas.
+--
+-- mesa
+--   PK: id_mesa.  CK: numero (UNIQUE).
+--   DF: id_mesa -> numero, capacidad, ubicacion, estado;  numero -> id_mesa y los demas.
+--   3FN: capacidad, ubicacion y estado dependen de la clave; capacidad no determina
+--        ubicacion ni estado (mesas distintas comparten capacidad).
+--   BCNF: SI. Los determinantes id_mesa y numero son claves candidatas.
+--
+-- reserva
+--   PK: id_reserva.
+--   DF: id_reserva -> id_cliente, id_mesa, fecha, hora, hora_fin, cant_personas, estado.
+--   3FN: la clave es simple. Ningun atributo no primo determina a otro: hora no
+--        determina hora_fin (la duracion varia) y (id_mesa, fecha, hora) no es clave
+--        porque una mesa puede tener varias reservas canceladas a la misma hora.
+--   BCNF: SI. Solo id_reserva es determinante.
+--
+-- categoria
+--   PK: id_categoria.  CK: nombre (UNIQUE).
+--   DF: id_categoria -> nombre;  nombre -> id_categoria.
+--   3FN: sin atributos no primos.
+--   BCNF: SI.
+--
+-- producto
+--   PK: id_producto.
+--   DF: id_producto -> nombre, precio, tiempo_preparacion, disponible, id_categoria.
+--   3FN: el nombre de la categoria NO se guarda aqui (esta en categoria), lo que evita
+--        la dependencia transitiva id_producto -> id_categoria -> nombre_categoria.
+--        nombre no es unico, por lo que no determina a los demas atributos.
+--   BCNF: SI. Solo id_producto es determinante.
+--
+-- ingrediente
+--   PK: id_ingrediente.  CK: nombre (UNIQUE).
+--   DF: id_ingrediente -> nombre, unidad_medida;  nombre -> id_ingrediente, unidad_medida.
+--   3FN: unidad_medida depende de la clave (de cualquiera de las dos claves candidatas).
+--   BCNF: SI. Los determinantes son claves candidatas.
+--
+-- producto_ingrediente
+--   PK: (id_producto, id_ingrediente).
+--   DF: (id_producto, id_ingrediente) -> cantidad_necesaria.
+--   3FN y 2FN: cantidad_necesaria depende de la clave COMPLETA (la cantidad que se
+--        necesita depende de la pareja producto-ingrediente, no de uno solo).
+--   BCNF: SI.
+--
+-- pedido
+--   PK: id_pedido.
+--   DF: id_pedido -> id_cliente, id_mesa, id_empleado_registra, cant_personas,
+--       fecha_hora, estado.
+--   3FN: el subtotal NO se almacena (se calcula en la vista v_pedido_resumen), por lo
+--        que no existe la dependencia derivada id_pedido -> subtotal desde item_pedido.
+--        Los datos del cliente o de la mesa se obtienen por JOIN, no se repiten aqui.
+--   BCNF: SI. Solo id_pedido es determinante.
+--
+-- item_pedido
+--   PK: (id_pedido, numero_linea).
+--   DF: (id_pedido, numero_linea) -> id_producto, cantidad, precio_unitario.
+--   2FN: id_producto, cantidad y precio_unitario dependen de la clave completa (la
+--        linea), no solo de id_pedido.
+--   3FN: precio_unitario NO depende de id_producto (id_producto -/-> precio_unitario):
+--        es el precio historico en el momento de la venta, que puede diferir del
+--        precio actual de producto.precio (ver consulta B2). Por eso no es una
+--        dependencia transitiva.
+--   BCNF: SI. Solo (id_pedido, numero_linea) es determinante.
+--
+-- atencion
+--   PK: id_atencion.
+--   DF: id_atencion -> id_empleado, id_pedido, fch_hora_de_atencion.
+--   3FN: la clave es simple y ningun atributo no primo determina a otro.
+--   BCNF: SI. Solo id_atencion es determinante.
+--
+-- prepara
+--   PK: (id_empleado, id_pedido).
+--   DF: (id_empleado, id_pedido) -> cantidad_platos.
+--   3FN y 2FN: cantidad_platos depende de la pareja cocinero-pedido completa.
+--   BCNF: SI.
+--
+-- CONCLUSION: las 17 tablas cumplen 1FN, 2FN, 3FN y BCNF. No hay ninguna tabla en 3FN
+-- que incumpla BCNF, asi que no se requiere descomposicion adicional. En las tablas
+-- con dos claves candidatas (cargo, cliente, mesa, categoria, ingrediente) las
+-- dependencias entre claves no violan BCNF, porque ambos determinantes son superclaves.
+
+-- ============================================================
+-- PARTE 2. Verificacion de las DF contra los datos
+-- ============================================================
+-- Una DF X -> Y se cumple en los datos si cada valor de X tiene un unico valor de Y.
+-- Cada consulta devuelve las violaciones: 0 filas = la dependencia se cumple.
 
 -- A. Dependencias que SI deben cumplirse (devuelven 0 filas)
 
